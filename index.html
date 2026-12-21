@@ -86,6 +86,10 @@ input:focus,select:focus{outline:2px solid var(--bl)}
 .dot.on{width:34px;background:var(--or)}
 @media(max-width:600px){.hero{height:370px}.slide{padding:28px 24px}.slide h2{font-size:23px}.hero-dots{left:24px}.hero-arrow{display:none}}
 @media(prefers-reduced-motion:reduce){.slide,.slide *{transition:none!important;animation:none!important}}
+.acct{margin-top:22px;padding:14px;font-size:14px}
+#authbox .ov{position:fixed;inset:0;background:rgba(0,0,0,.65);display:grid;place-items:center;z-index:20;padding:16px}
+.modal{width:min(420px,100%);position:relative}
+.modal .close{position:absolute;right:14px;top:14px;padding:4px 10px}
 </style>
 </head>
 <body>
@@ -94,6 +98,8 @@ input:focus,select:focus{outline:2px solid var(--bl)}
   <main id="main"></main>
 </div>
 
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script>
 /* ---------- Tool registry ---------- */
 const CATS={product:'Product Tools',pricing:'Pricing Tools',pl:'Profit & Loss',tax:'Tax Tools',shipping:'Shipping & COD',marketing:'Marketing Tools',business:'Business Tools'};
@@ -225,6 +231,7 @@ function side(active) {
   <a class="nav${active === 'home' ? ' on' : ''}" href="${href('home')}">▣ Dashboard</a>
   <input id="q" class="search" type="search" placeholder="Search tools…" aria-label="Search tools">
   ${Object.entries(CATS).map(([k, label]) => `<div class="grp"><h4>${label}</h4>${TOOLS.filter(t => t.cat === k).map(t => `<a class="nav${t.id === active ? ' on' : ''}" data-n="${esc(t.name.toLowerCase())}" href="${href(t.id)}">${esc(t.name)}</a>`).join('')}</div>`).join('')}`;
+  $('#side').insertAdjacentHTML('beforeend', acctHTML());
   $('#q').oninput = e => {
     const q = e.target.value.trim().toLowerCase();
     document.querySelectorAll('#side .nav[data-n]').forEach(a => a.style.display = a.dataset.n.includes(q) ? '' : 'none');
@@ -382,6 +389,91 @@ function route() {
   else { const t = byId(p); if (t) tool(t); else { side('home'); home(); } }
   window.scrollTo(0, 0);
 }
+/* ---------- Account: Firebase Auth (free) + owner notification via Web3Forms (free) ---------- */
+const FB_CONFIG={apiKey:'YOUR_API_KEY',authDomain:'YOUR-PROJECT.firebaseapp.com',projectId:'YOUR-PROJECT',appId:'YOUR_APP_ID'};
+const W3_KEY='YOUR_WEB3FORMS_ACCESS_KEY';
+const AUTH={user:null};
+let fbAuth=null;
+const TITLES={login:'Login',signup:'Free account banayein',forgot:'Password reset'};
+if(window.firebase && FB_CONFIG.apiKey.indexOf('YOUR_')!==0){
+  firebase.initializeApp(FB_CONFIG);
+  fbAuth=firebase.auth();
+  fbAuth.onAuthStateChanged(u=>{AUTH.user=(u&&u.emailVerified)?u:null;route();});
+}
+function acctHTML(){
+  if(!AUTH.user) return `<div class="acct glass"><button id="openAuth" style="width:100%">Login / Signup</button></div>`;
+  const u=AUTH.user;
+  return `<div class="acct glass"><b>${esc(u.displayName||u.email)}</b><div class="note">${esc(u.email)}</div><button class="ghost sm" id="logout" style="margin-top:10px;width:100%">Logout</button></div>`;
+}
+function authModal(mode,msg){
+  authMode=mode;
+  let box=$('#authbox');
+  if(!box){box=document.createElement('div');box.id='authbox';document.body.appendChild(box);}
+  const tabs=mode!=='forgot'?`<div class="btns" style="margin:0 0 16px"><button class="${mode==='login'?'':'ghost'}" data-m="login">Login</button><button class="${mode==='signup'?'':'ghost'}" data-m="signup">Signup</button></div>`:'';
+  const F={
+    login:`<div class="fld"><label for="a_e">Email</label><input id="a_e" type="email"></div><div class="fld"><label for="a_p">Password</label><input id="a_p" type="password"></div><div class="btns"><button id="a_go">Login</button><button class="ghost sm" data-m="forgot">Password bhool gaye?</button></div>`,
+    signup:`<div class="fld"><label for="a_n">Naam</label><input id="a_n" type="text"></div><div class="fld"><label for="a_e">Email</label><input id="a_e" type="email"></div><div class="fld"><label for="a_p">Password (kam az kam 8 characters)</label><input id="a_p" type="password"></div><div class="btns"><button id="a_go">Account banayein</button></div><p class="note">Account banane ke baad email verify karna zaroori hai.</p>`,
+    forgot:`<div class="fld"><label for="a_e">Email</label><input id="a_e" type="email"></div><div class="btns"><button id="a_go">Reset link bhejein</button></div>`
+  }[mode];
+  const setup=!fbAuth?'<p class="note">Login service abhi setup nahi hui (Firebase config bharein).</p>':'';
+  box.innerHTML=`<div class="ov"><div class="glass modal"><button class="ghost sm close" id="a_x">✕</button><h3>${TITLES[mode]}</h3>${tabs}${setup}${msg?`<p class="note">${esc(msg)}</p>`:''}${F}</div></div>`;
+}
+let authMode='login';
+function closeAuth(){const b=$('#authbox');if(b)b.innerHTML='';}
+const FB_ERR={
+  'auth/email-already-in-use':'Ye email pehle se registered hai.',
+  'auth/invalid-email':'Email sahi nahi hai.',
+  'auth/weak-password':'Password kamzor hai.',
+  'auth/invalid-credential':'Email ya password ghalat hai.',
+  'auth/wrong-password':'Email ya password ghalat hai.',
+  'auth/user-not-found':'Email ya password ghalat hai.',
+  'auth/too-many-requests':'Bahut zyada koshishen ho gayi hain. Thodi der baad try karein.'
+};
+function notifyOwner(name,email){
+  if(W3_KEY.indexOf('YOUR_')===0) return Promise.resolve();
+  return fetch('https://api.web3forms.com/submit',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},
+    body:JSON.stringify({access_key:W3_KEY,subject:'Naya SellerPilot signup',from_name:'SellerPilot',name:name||'-',email,
+      message:`Naya user signup hua: ${name||'-'} (${email}) at ${new Date().toLocaleString()}`})}).catch(()=>{});
+}
+async function authSubmit(){
+  const g=id=>(($('#'+id))||{}).value||'';
+  const mode=authMode, email=g('a_e').trim(), pw=g('a_p');
+  try{
+    if(!fbAuth) throw {code:'setup',message:'Login service abhi setup nahi hui.'};
+    if(mode==='login'){
+      const cred=await fbAuth.signInWithEmailAndPassword(email,pw);
+      if(!cred.user.emailVerified){
+        await cred.user.sendEmailVerification();
+        await fbAuth.signOut();
+        return authModal('login','Email abhi verify nahi hui. Verification email dobara bhej diya gaya hai.');
+      }
+      closeAuth(); toast('Login ho gaye ✓');
+    }else if(mode==='signup'){
+      if(pw.length<8) throw {message:'Password kam az kam 8 characters ka ho.'};
+      const cred=await fbAuth.createUserWithEmailAndPassword(email,pw);
+      const name=g('a_n').trim();
+      await cred.user.updateProfile({displayName:name});
+      await cred.user.sendEmailVerification();
+      notifyOwner(name,email);
+      await fbAuth.signOut();
+      authModal('login','Account ban gaya. Verification email aapke inbox mein bheja gaya hai. Link par click karke email verify karein, phir login karein.');
+    }else if(mode==='forgot'){
+      await fbAuth.sendPasswordResetEmail(email);
+      authModal('forgot','Reset link bhej diya gaya hai. Email check karein.');
+    }
+  }catch(err){
+    authModal(mode,(err.code&&FB_ERR[err.code])||err.message||'Kuch masla hua. Dobara try karein.');
+  }
+}
+let authModeDummy=null;
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(t.id==='openAuth') authModal('login');
+  else if(t.id==='logout'&&fbAuth) fbAuth.signOut().then(()=>toast('Logout ho gaye'));
+  else if(t.id==='a_x') closeAuth();
+  else if(t.id==='a_go') authSubmit();
+  else if(t.dataset&&t.dataset.m) authModal(t.dataset.m);
+});
 window.addEventListener('hashchange', route);
 route();
 })();
